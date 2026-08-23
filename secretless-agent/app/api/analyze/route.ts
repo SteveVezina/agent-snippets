@@ -1,0 +1,8 @@
+import {Sandbox} from '@vercel/sandbox';
+import {generateText} from 'ai';
+
+export const maxDuration=60;
+
+function parseRepo(input:string){const url=new URL(input);if(url.hostname!=='github.com')throw new Error('Use a public github.com repository URL.');const parts=url.pathname.split('/').filter(Boolean);if(parts.length<2)throw new Error('Repository URL must include owner and repo.');return `https://github.com/${parts[0]}/${parts[1].replace(/\.git$/,'')}.git`;}
+
+export async function POST(req:Request){let sandbox:Sandbox|undefined;try{const {repo}=await req.json();const clone=parseRepo(repo);sandbox=await Sandbox.create({runtime:'node24',timeout:60_000});const command=await sandbox.runCommand({cmd:'bash',args:['-lc',`git clone --depth 1 ${JSON.stringify(clone)} /vercel/sandbox/repo >/dev/null 2>&1 && cd /vercel/sandbox/repo && printf '%s\\n' '--- top-level ---' && find . -maxdepth 2 -type f | head -120 && printf '%s\\n' '--- package ---' && (cat package.json 2>/dev/null | head -160 || true) && printf '%s\\n' '--- readme ---' && (cat README.md 2>/dev/null | head -180 || true)`]});const evidence=await command.stdout();const {text}=await generateText({model:'openai/gpt-5-mini',prompt:`You are reviewing a public software repository. Based only on the bounded evidence below, return a concise briefing with: What it is; Architecture; Trust boundaries; Three notable risks or unknowns; What to inspect next. Clearly label uncertainty.\n\n${evidence.slice(0,24000)}`});return Response.json({result:text});}catch(error){return Response.json({error:error instanceof Error?error.message:'Analysis failed'},{status:400});}finally{await sandbox?.stop().catch(()=>{});}}
